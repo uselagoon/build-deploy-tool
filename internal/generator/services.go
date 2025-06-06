@@ -222,6 +222,9 @@ func composeToServiceValues(
 		svcIsDBaaS := false
 		svcIsSingle := false
 		backupsEnabled := false
+		svcHasDBaaSSeed := checkExistingDBaaSConsumers(lagoonType, lagoonOverrideName, buildValues.DBaaSConsumers)
+
+		// // start spot instance handling
 		useSpot := false
 		forceSpot := false
 		cronjobUseSpot := false
@@ -260,60 +263,65 @@ func composeToServiceValues(
 			}
 		} else {
 			// handle dbaas operator checks here
-			if servicetypes.IsSupportedDBType(lagoonType) {
+			if servicetypes.IsSupportedDBType(lagoonType) && !svcHasDBaaSSeed {
 				// strip the dbaas off the supplied type for checking against providers, it gets added again later
 				lagoonType = strings.Split(lagoonType, "-dbaas")[0]
-				err := buildValues.DBaaSClient.CheckHealth(buildValues.DBaaSOperatorEndpoint)
-				if err != nil {
-					// @TODO eventually this error should be handled and fail a build, with a flag to override https://github.com/uselagoon/build-deploy-tool/issues/56
-					// if !buildValues.DBaaSFallbackSingle {
-					// 	return nil, fmt.Errorf("unable to check the DBaaS endpoint %s: %v", buildValues.DBaaSOperatorEndpoint, err)
-					// }
-					if debug {
-						fmt.Printf("Unable to check the DBaaS endpoint %s, falling back to %s-single: %v\n", buildValues.DBaaSOperatorEndpoint, lagoonType, err)
-					}
-					// normally we would fall back to doing a cluster capability check, this is phased out in the build tool, it isn't reliable
-					// and noone should be doing checks that way any more
-					// the old bash check is the following
-					// elif [[ "${CAPABILITIES[@]}" =~ "mariadb.amazee.io/v1/MariaDBConsumer" ]] && ! checkDBaaSHealth ; then
-					lagoonType = fmt.Sprintf("%s-single", lagoonType)
-				} else {
-					// if there is a `lagoon.%s-dbaas.environment` label on this service, this should be used as an the environment type for the dbaas
-					dbaasLabelOverride := lagoon.CheckDockerComposeLagoonLabel(composeServiceValues.Labels, fmt.Sprintf("lagoon.%s-dbaas.environment", lagoonType))
-					if dbaasLabelOverride != "" {
-						dbaasEnvironment = dbaasLabelOverride
-					}
 
-					// @TODO: maybe phase this out?
-					// if value, ok := buildValues.LagoonYAML.Environments[buildValues.Environment].Overrides[composeService][mariadb][mariadb-dbaas].Environment; ok {
-					// this isn't documented in the lagoon.yml, and it looks like a failover from days past.
-					// 	lagoonType = value
-					// }
-
-					// if there are overrides defined in the lagoon API `LAGOON_DBAAS_ENVIRONMENT_TYPES`
-					// handle those here
-					exists, err := getDBaasEnvironment(buildValues, &dbaasEnvironment, lagoonOverrideName, lagoonType)
+				// calculate database request
+				// don't support fallback to `-single` with database requests
+				if !buildValues.SupportDatabaseRequests {
+					err := buildValues.DBaaSClient.CheckHealth(buildValues.DBaaSOperatorEndpoint)
 					if err != nil {
 						// @TODO eventually this error should be handled and fail a build, with a flag to override https://github.com/uselagoon/build-deploy-tool/issues/56
 						// if !buildValues.DBaaSFallbackSingle {
-						// 	return nil, err
+						// 	return nil, fmt.Errorf("unable to check the DBaaS endpoint %s: %v", buildValues.DBaaSOperatorEndpoint, err)
 						// }
 						if debug {
-							fmt.Printf(
-								"There was an error checking DBaaS endpoint %s, falling back to %s-single: %v\n",
-								buildValues.DBaaSOperatorEndpoint, lagoonType, err,
-							)
+							fmt.Printf("Unable to check the DBaaS endpoint %s, falling back to %s-single: %v\n", buildValues.DBaaSOperatorEndpoint, lagoonType, err)
 						}
-					}
-
-					// if the requested dbaas environment exists, then set the type to be the requested type with `-dbaas`
-					if exists {
-						lagoonType = fmt.Sprintf("%s-dbaas", lagoonType)
-						svcIsDBaaS = true
-					} else {
-						// otherwise fallback to -single (if DBaaSFallbackSingle is enabled, otherwise it will error out prior)
+						// normally we would fall back to doing a cluster capability check, this is phased out in the build tool, it isn't reliable
+						// and noone should be doing checks that way any more
+						// the old bash check is the following
+						// elif [[ "${CAPABILITIES[@]}" =~ "mariadb.amazee.io/v1/MariaDBConsumer" ]] && ! checkDBaaSHealth ; then
 						lagoonType = fmt.Sprintf("%s-single", lagoonType)
-						svcIsSingle = true
+					} else {
+						// if there is a `lagoon.%s-dbaas.environment` label on this service, this should be used as an the environment type for the dbaas
+						dbaasLabelOverride := lagoon.CheckDockerComposeLagoonLabel(composeServiceValues.Labels, fmt.Sprintf("lagoon.%s-dbaas.environment", lagoonType))
+						if dbaasLabelOverride != "" {
+							dbaasEnvironment = dbaasLabelOverride
+						}
+
+						// @TODO: maybe phase this out?
+						// if value, ok := buildValues.LagoonYAML.Environments[buildValues.Environment].Overrides[composeService][mariadb][mariadb-dbaas].Environment; ok {
+						// this isn't documented in the lagoon.yml, and it looks like a failover from days past.
+						// 	lagoonType = value
+						// }
+
+						// if there are overrides defined in the lagoon API `LAGOON_DBAAS_ENVIRONMENT_TYPES`
+						// handle those here
+						exists, err := getDBaasEnvironment(buildValues, &dbaasEnvironment, lagoonOverrideName, lagoonType)
+						if err != nil {
+							// @TODO eventually this error should be handled and fail a build, with a flag to override https://github.com/uselagoon/build-deploy-tool/issues/56
+							// if !buildValues.DBaaSFallbackSingle {
+							// 	return nil, err
+							// }
+							if debug {
+								fmt.Printf(
+									"There was an error checking DBaaS endpoint %s, falling back to %s-single: %v\n",
+									buildValues.DBaaSOperatorEndpoint, lagoonType, err,
+								)
+							}
+						}
+
+						// if the requested dbaas environment exists, then set the type to be the requested type with `-dbaas`
+						if exists {
+							lagoonType = fmt.Sprintf("%s-dbaas", lagoonType)
+							svcIsDBaaS = true
+						} else {
+							// otherwise fallback to -single (if DBaaSFallbackSingle is enabled, otherwise it will error out prior)
+							lagoonType = fmt.Sprintf("%s-single", lagoonType)
+							svcIsSingle = true
+						}
 					}
 				}
 			}
@@ -528,6 +536,7 @@ func composeToServiceValues(
 			NativeCronjobs:                         nativecronjobs,
 			PodSecurityContext:                     buildValues.PodSecurityContext,
 			IsDBaaS:                                svcIsDBaaS,
+			HasDBaaSV2Seed:                         svcHasDBaaSSeed,
 			IsSingle:                               svcIsSingle,
 			BackupsEnabled:                         backupsEnabled,
 			AdditionalVolumes:                      serviceVolumes,

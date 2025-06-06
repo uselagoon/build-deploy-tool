@@ -76,6 +76,13 @@ var runCmd = &cobra.Command{
 	Long:    `Run a process`,
 }
 
+var migrateCmd = &cobra.Command{
+	Use:     "migrate",
+	Aliases: []string{"mig", "m"},
+	Short:   "Migrate resources",
+	Long:    `Migrate resources from one to another`,
+}
+
 // Execute adds all child commands to the root command and sets flags appropriately.
 // This is called by main.main(). It only needs to happen once to the rootCmd.
 func Execute() {
@@ -117,6 +124,7 @@ func init() {
 	rootCmd.AddCommand(validateCmd)
 	rootCmd.AddCommand(collectCmd)
 	rootCmd.AddCommand(runCmd)
+	rootCmd.AddCommand(migrateCmd)
 
 	rootCmd.PersistentFlags().StringP("lagoon-yml", "l", ".lagoon.yml",
 		"The .lagoon.yml file to read")

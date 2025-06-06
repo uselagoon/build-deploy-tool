@@ -20,6 +20,7 @@ require (
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/spf13/cobra v1.10.2
 	github.com/traefik/traefik/v3 v3.7.16
+	github.com/uselagoon/dbaas-controller v0.0.0-20250605052937-917fc6594e4b
 	github.com/uselagoon/machinery v0.0.38
 	github.com/vshn/k8up v1.99.99
 	gopkg.in/yaml.v2 v2.4.0

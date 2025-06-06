@@ -124,29 +124,6 @@ func checkDuplicateCronjobs(cronjobs []lagoon.Cronjob) error {
 	return nil
 }
 
-// getDBaasEnvironment will check the dbaas provider to see if an environment exists or not
-func getDBaasEnvironment(
-	buildValues *BuildValues,
-	dbaasEnvironment *string,
-	lagoonOverrideName,
-	lagoonType string,
-) (bool, error) {
-	if buildValues.DBaaSEnvironmentTypeOverrides != nil {
-		dbaasEnvironmentTypeSplit := strings.Split(buildValues.DBaaSEnvironmentTypeOverrides.Value, ",")
-		for _, sType := range dbaasEnvironmentTypeSplit {
-			sTypeSplit := strings.Split(sType, ":")
-			if sTypeSplit[0] == lagoonOverrideName {
-				*dbaasEnvironment = sTypeSplit[1]
-			}
-		}
-	}
-	exists, err := buildValues.DBaaSClient.CheckProvider(buildValues.DBaaSOperatorEndpoint, lagoonType, *dbaasEnvironment)
-	if err != nil {
-		return exists, fmt.Errorf("there was an error checking DBaaS endpoint %s: %v", buildValues.DBaaSOperatorEndpoint, err)
-	}
-	return exists, nil
-}
-
 var exp = regexp.MustCompile(`(\\*)\$\{(.+?)(?:(\:\-)(.*?))?\}`)
 
 func determineRefreshImage(serviceName, imageName string, envVars []lagoon.EnvironmentVariable) (string, []error) {
