@@ -410,6 +410,20 @@ func generatePodTemplateSpec(
 			},
 		}
 		podTemplateSpec.Spec.RestartPolicy = corev1.RestartPolicyNever
+		if buildValues.IsolationNetworkPolicy {
+			// network policy allow rules may be applied shortly after the pod starts, wait for in-namespace databases
+			dbPorts := map[string]int{"mariadb-single": 3306, "postgres-single": 5432, "mongodb-single": 27017}
+			for _, svc := range buildValues.Services {
+				if port, ok := dbPorts[svc.Type]; ok {
+					podTemplateSpec.Spec.InitContainers = append(podTemplateSpec.Spec.InitContainers, corev1.Container{
+						Name:            fmt.Sprintf("wait-for-%s", svc.OverrideName),
+						Image:           container.Container.Image,
+						ImagePullPolicy: corev1.PullIfNotPresent,
+						Command:         []string{"bash", "-c", fmt.Sprintf("for i in $(seq 60); do (echo > /dev/tcp/%s/%d) 2>/dev/null && exit 0; sleep 1; done; exit 0", svc.OverrideName, port)},
+					})
+				}
+			}
+		}
 		container.Container.Command = []string{"/lagoon/cronjob.sh", cronjobCommand}
 		// strip ports from the cronjobs
 		container.Container.Ports = nil
