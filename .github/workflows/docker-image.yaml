@@ -1,5 +1,9 @@
 name: Publish build-deploy-image
 
+permissions:
+  contents: read
+  packages: write
+
 on:
   push:
     branches:
