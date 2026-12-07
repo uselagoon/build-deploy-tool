@@ -35,11 +35,11 @@ var migrateDBaaS = &cobra.Command{
 			return fmt.Errorf("unable to detect namespace")
 		}
 
-		gen, err := generator.GenerateInput(*rootCmd, true)
+		generator, err := GenerateInput(*rootCmd, false)
 		if err != nil {
 			return err
 		}
-		return MigrateDBaaS(col, gen, namespace)
+		return MigrateDBaaS(col, generator, namespace)
 	},
 }
 
