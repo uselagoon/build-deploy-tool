@@ -298,6 +298,31 @@ func TestTemplateLagoonServices(t *testing.T) {
 			want: "internal/testdata/basic/service-templates/test6-basic-networkpolicy",
 		},
 		{
+			name:        "test-complex-networkpolicy-cronjob-wait",
+			description: "create a complex deployment with isolation network policy and a native cronjob that waits for the database",
+			args: testdata.GetSeedData(
+				testdata.TestData{
+					ProjectName:     "example-project",
+					EnvironmentName: "drupal9-php80-mariadb-single",
+					Branch:          "drupal9-php80-mariadb-single",
+					LagoonYAML:      "internal/testdata/complex/lagoon.small.yml",
+					ImageReferences: map[string]string{
+						"cli":     "harbor.example/example-project/drupal9-php80-mariadb-single/cli@sha256:b2001babafaa8128fe89aa8fd11832cade59931d14c3de5b3ca32e2a010fbaa8",
+						"nginx":   "harbor.example/example-project/drupal9-php80-mariadb-single/nginx@sha256:b2001babafaa8128fe89aa8fd11832cade59931d14c3de5b3ca32e2a010fbaa8",
+						"php":     "harbor.example/example-project/drupal9-php80-mariadb-single/php@sha256:b2001babafaa8128fe89aa8fd11832cade59931d14c3de5b3ca32e2a010fbaa8",
+						"mariadb": "harbor.example/example-project/drupal9-php80-mariadb-single/mariadb@sha256:b2001babafaa8128fe89aa8fd11832cade59931d14c3de5b3ca32e2a010fbaa8",
+					},
+					ProjectVariables: []lagoon.EnvironmentVariable{
+						{
+							Name:  "LAGOON_FEATURE_FLAG_ISOLATION_NETWORK_POLICY",
+							Value: "enabled",
+							Scope: "build",
+						},
+					},
+				}, true),
+			want: "internal/testdata/complex/service-templates/test-complex-networkpolicy-cronjob-wait",
+		},
+		{
 			name:        "test7-basic-dynamic-secrets",
 			description: "create a basic deployment with dynamic secrets support",
 			args: testdata.GetSeedData(
