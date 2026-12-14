@@ -1114,7 +1114,7 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
 
   # apply dbaas
   if [ -n "$(ls -A $LAGOON_DBAAS_YAML_FOLDER/ 2>/dev/null)" ]; then
-    find $LAGOON_DBAAS_YAML_FOLDER -type f -exec cat {} \;
+    find $LAGOON_DBAAS_YAML_FOLDER -type f ! -name "*-seed-secret.yaml" -exec cat {} \;
     kubectl apply -n ${NAMESPACE} -f $LAGOON_DBAAS_YAML_FOLDER/
   fi
 
@@ -1607,7 +1607,13 @@ finalizeBuildStep "${buildStartTime}" "${previousStepEnd}" "${currentStepEnd}" "
 # which will force the deployments to restart as required
 LAGOONENV_SHA=$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secret lagoon-env -o yaml | yq -M '.data' | sha256sum | awk '{print $1}')
 LAGOONPLATFORMENV_SHA=$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secret lagoon-platform-env -o yaml | yq -M '.data' | sha256sum | awk '{print $1}')
-CONFIG_MAP_SHA=$(echo $LAGOONENV_SHA$LAGOONPLATFORMENV_SHA | sha256sum | awk '{print $1}')
+# include the data of any dbaas-controller secrets, sorted by name so the result is stable
+# nothing is added when there are none, so the sha is unchanged for environments not using them
+DBAAS_SECRETS_SHA=$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secrets -l dbaas.lagoon.sh/secret=true -o json | jq -S -c '[.items | sort_by(.metadata.name)[] | {name: .metadata.name, data: .data}] | if length > 0 then . else empty end' | sha256sum | awk '{print $1}')
+if [ "$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secrets -l dbaas.lagoon.sh/secret=true -o name | wc -l)" -eq 0 ]; then
+  DBAAS_SECRETS_SHA=""
+fi
+CONFIG_MAP_SHA=$(echo $LAGOONENV_SHA$LAGOONPLATFORMENV_SHA$DBAAS_SECRETS_SHA | sha256sum | awk '{print $1}')
 export CONFIG_MAP_SHA
 
 if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
