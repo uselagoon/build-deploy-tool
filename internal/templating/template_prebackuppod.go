@@ -119,7 +119,7 @@ func GeneratePreBackupPod(buildValues generator.BuildValues) ([]k8upv1.PreBackup
 		if err != nil {
 			return nil, err
 		}
-		podSpecs, err := getPodSpecs(serviceValues)
+		podSpecs, err := getPodSpecs(serviceValues, buildValues.SupportDatabaseRequests)
 		if err != nil {
 			return nil, err
 		}
@@ -173,10 +173,10 @@ func getFileExtension(serviceValues generator.ServiceValues) (string, error) {
 	return fileExtension, nil
 }
 
-func getPodSpecs(serviceValues generator.ServiceValues) (*k8upv1.Pod, error) {
+func getPodSpecs(serviceValues generator.ServiceValues, useDatabaseRequest bool) (*k8upv1.Pod, error) {
 	var pod k8upv1.Pod
 
-	env, err := getEnvVars(serviceValues)
+	env, err := getEnvVars(serviceValues, useDatabaseRequest)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +192,12 @@ func getPodSpecs(serviceValues generator.ServiceValues) (*k8upv1.Pod, error) {
 	return &pod, nil
 }
 
-func getEnvVars(serviceValues generator.ServiceValues) ([]corev1.EnvVar, error) {
+func getEnvVars(serviceValues generator.ServiceValues, useDatabaseRequest bool) ([]corev1.EnvVar, error) {
+	// credentials come from the secret created by the dbaas-controller for the service when database requests are in use
+	credentialsSecret := "lagoon-env"
+	if useDatabaseRequest {
+		credentialsSecret = serviceValues.Name
+	}
 	// default env vars present in all db types
 	env := []corev1.EnvVar{
 		{
@@ -200,7 +205,7 @@ func getEnvVars(serviceValues generator.ServiceValues) ([]corev1.EnvVar, error) 
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: "lagoon-env",
+						Name: credentialsSecret,
 					},
 					Key: varFix(serviceValues.Name) + "_HOST",
 				},
@@ -211,7 +216,7 @@ func getEnvVars(serviceValues generator.ServiceValues) ([]corev1.EnvVar, error) 
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: "lagoon-env",
+						Name: credentialsSecret,
 					},
 					Key: varFix(serviceValues.Name) + "_USERNAME",
 				},
@@ -222,7 +227,7 @@ func getEnvVars(serviceValues generator.ServiceValues) ([]corev1.EnvVar, error) 
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: "lagoon-env",
+						Name: credentialsSecret,
 					},
 					Key: varFix(serviceValues.Name) + "_PASSWORD",
 				},
@@ -233,7 +238,7 @@ func getEnvVars(serviceValues generator.ServiceValues) ([]corev1.EnvVar, error) 
 			ValueFrom: &corev1.EnvVarSource{
 				SecretKeyRef: &corev1.SecretKeySelector{
 					LocalObjectReference: corev1.LocalObjectReference{
-						Name: "lagoon-env",
+						Name: credentialsSecret,
 					},
 					Key: varFix(serviceValues.Name) + "_DATABASE",
 				},
@@ -248,7 +253,7 @@ func getEnvVars(serviceValues generator.ServiceValues) ([]corev1.EnvVar, error) 
 				ValueFrom: &corev1.EnvVarSource{
 					SecretKeyRef: &corev1.SecretKeySelector{
 						LocalObjectReference: corev1.LocalObjectReference{
-							Name: "lagoon-env",
+							Name: credentialsSecret,
 						},
 						Key: varFix(serviceValues.Name) + "_PORT",
 					},

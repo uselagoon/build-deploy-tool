@@ -1367,6 +1367,9 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
       if [ -n "${DBAAS_V1_CONSUMER_KIND}" ] && kubectl -n ${NAMESPACE} get ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} &> /dev/null; then
         kubectl -n ${NAMESPACE} label ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} dbaas.amazee.io/no-drop-database=true --overwrite
       fi
+      # credentials come from the secret created by the dbaas-controller, there is no consumer to collect
+      unset IMAGES_PULL[$SERVICE_NAME]
+      continue
     fi
     case "$SERVICE_TYPE" in
 
@@ -1701,8 +1704,7 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
   # handle dynamic secret collection here, @TODO this will go into the state collector eventually
   export DYNAMIC_SECRETS=$(kubectl -n ${NAMESPACE} get secrets -l lagoon.sh/dynamic-secret -o json | jq -r '[.items[] | .metadata.name] | join(",")')
 
-  # label subject to change
-  export DYNAMIC_DBAAS_SECRETS=$(kubectl -n ${NAMESPACE} get secrets -l secret.lagoon.sh/dbaas=true -o json | jq -r '[.items[] | .metadata.name] | join(",")')
+  export DYNAMIC_DBAAS_SECRETS=$(kubectl -n ${NAMESPACE} get secrets -l dbaas.lagoon.sh/secret=true -o json | jq -r '[.items[] | .metadata.name] | join(",")')
 
   # delete any custom private registry secrets, they will get re-created by the lagoon-services templates
   EXISTING_REGISTRY_SECRETS=$(kubectl -n ${NAMESPACE} get secrets --no-headers | cut -d " " -f 1 | xargs)
