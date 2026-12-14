@@ -178,6 +178,15 @@ func GetCurrentState(c *collector.Collector, gen generator.GeneratorInput) (
 	servMatch := false
 	var servDelete []corev1.Service
 	for _, exist := range state.Services.Items {
+		// services created by the dbaas-controller for a databaserequest are managed by the controller
+		if exist.Labels["dbaas.lagoon.sh/service"] == "true" {
+			continue
+		}
+		for _, prov := range dbaas {
+			if strings.Split(prov, ":")[0] == exist.Name {
+				servMatch = true
+			}
+		}
 		for _, prov := range out.Services {
 			if exist.Name == prov {
 				servMatch = true
