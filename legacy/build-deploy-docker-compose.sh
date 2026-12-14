@@ -533,6 +533,7 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
   # this array stores the hashes of the built images
   declare -A IMAGE_HASHES
   # this array stores the dbaas consumer specs
+  declare -a MIGRATED_DBAAS_SERVICES=()
   declare -A MARIADB_DBAAS_CONSUMER_SPECS
   declare -A POSTGRES_DBAAS_CONSUMER_SPECS
   declare -A MONGODB_DBAAS_CONSUMER_SPECS
@@ -1368,6 +1369,8 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
         kubectl -n ${NAMESPACE} label ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} dbaas.amazee.io/no-drop-database=true --overwrite
       fi
       # credentials come from the secret created by the dbaas-controller, there is no consumer to collect
+      # and any consumer variables must not be added to lagoon-env
+      MIGRATED_DBAAS_SERVICES+=("${SERVICE_NAME}")
       unset IMAGES_PULL[$SERVICE_NAME]
       continue
     fi
@@ -1408,18 +1411,33 @@ else
   MARIADB_CONSUMER_COUNT=0
   MARIADB_DBAAS_CONSUMERS=$(echo "$ENVIRONMENT_DATA" | jq -r '.mariadbconsumers.items[]? | @base64')
   for MARIADB_DBAAS_CONSUMER in ${MARIADB_DBAAS_CONSUMERS}; do
+    CONSUMER_NAME=$(echo ${MARIADB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | .metadata.name')
+    if kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${CONSUMER_NAME} &> /dev/null; then
+      MIGRATED_DBAAS_SERVICES+=("${CONSUMER_NAME}")
+      continue
+    fi
     ((++MARIADB_CONSUMER_COUNT))
     MARIADB_DBAAS_CONSUMER_SPECS["${MARIADB_CONSUMER_COUNT}"]=$(echo ${MARIADB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | . | @base64')
   done
   MONGODB_CONSUMER_COUNT=0
   MONGODB_DBAAS_CONSUMERS=$(echo "$ENVIRONMENT_DATA" | jq -r '.mongodbconsumers.items[]? | @base64')
   for MONGODB_DBAAS_CONSUMER in ${MONGODB_DBAAS_CONSUMERS}; do
+    CONSUMER_NAME=$(echo ${MONGODB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | .metadata.name')
+    if kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${CONSUMER_NAME} &> /dev/null; then
+      MIGRATED_DBAAS_SERVICES+=("${CONSUMER_NAME}")
+      continue
+    fi
     ((++MONGODB_CONSUMER_COUNT))
     MONGODB_DBAAS_CONSUMER_SPECS["${MONGODB_CONSUMER_COUNT}"]=$(echo ${MONGODB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | . | @base64')
   done
   POSTGRES_CONSUMER_COUNT=0
   POSTGRES_DBAAS_CONSUMERS=$(echo "$ENVIRONMENT_DATA" | jq -r '.postgresqlconsumers.items[]? | @base64')
   for POSTGRES_DBAAS_CONSUMER in ${POSTGRES_DBAAS_CONSUMERS}; do
+    CONSUMER_NAME=$(echo ${POSTGRES_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | .metadata.name')
+    if kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${CONSUMER_NAME} &> /dev/null; then
+      MIGRATED_DBAAS_SERVICES+=("${CONSUMER_NAME}")
+      continue
+    fi
     ((++POSTGRES_CONSUMER_COUNT))
     POSTGRES_DBAAS_CONSUMER_SPECS["${POSTGRES_CONSUMER_COUNT}"]=$(echo ${POSTGRES_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | . | @base64')
   done
@@ -1591,6 +1609,18 @@ if [[ ! -z "${CURRENT_LAGOONPLATFORMENV_VARS}" ]] && [[ ! -z "${CURRENT_LAGOONEN
       --type=json -p "[$REMOVE_OPERATION_JSON]"
   fi
 fi
+
+# any variables for a consumer that has been replaced by a databaserequest must not remain in the lagoon-env or lagoon-platform-env secrets
+# they are provided by the secret the dbaas-controller creates
+for MIGRATED_SERVICE in "${MIGRATED_DBAAS_SERVICES[@]}"; do
+  MIGRATED_PREFIX=$(echo "$MIGRATED_SERVICE" | tr '[:lower:]' '[:upper:]' | tr '-' '_')
+  for MIGRATED_SECRET in lagoon-env lagoon-platform-env; do
+    MIGRATED_REMOVE_OPS=$(kubectl -n ${NAMESPACE} get secret ${MIGRATED_SECRET} -o json 2> /dev/null | jq -c --arg prefix "${MIGRATED_PREFIX}" '[(.data // {}) | keys[] | select(. as $k | ["_HOST","_USERNAME","_PASSWORD","_DATABASE","_PORT","_READREPLICA_HOSTS","_AUTHSOURCE","_AUTHMECHANISM","_AUTHTLS"] | any($prefix + . == $k)) | {"op":"remove","path":("/data/" + .)}]')
+    if [ -n "${MIGRATED_REMOVE_OPS}" ] && [ "${MIGRATED_REMOVE_OPS}" != "[]" ]; then
+      kubectl patch -n ${NAMESPACE} secret ${MIGRATED_SECRET} --type=json -p "${MIGRATED_REMOVE_OPS}"
+    fi
+  done
+done
 
 # display a warning if there are variables present in the `lagoon-platform-env` secret that don't exist in the api
 # and instruct the user to either add the variable to the API, or contact support if they are unsure what the variable is
