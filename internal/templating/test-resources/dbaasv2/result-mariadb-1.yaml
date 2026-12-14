@@ -19,6 +19,6 @@ metadata:
   name: mariadb
 spec:
   name: mariadb
-  scope: production
+  selector: production
   type: mysql
 status: {}

@@ -65,8 +65,8 @@ func GenerateDBaaSV2Template(
 					Name: serviceValues.Name,
 				},
 				Spec: dbaasv1alpha1.DatabaseRequestSpec{
-					Scope: serviceValues.DBaaSEnvironment,
-					Name:  serviceValues.Name,
+					Selector: serviceValues.DBaaSEnvironment,
+					Name:     serviceValues.Name,
 				},
 			}
 			switch serviceValues.Type {

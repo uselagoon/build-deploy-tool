@@ -263,13 +263,32 @@ func composeToServiceValues(
 			}
 		} else {
 			// handle dbaas operator checks here
+			if servicetypes.IsSupportedDBType(lagoonType) && svcHasDBaaSSeed && buildValues.SupportDatabaseRequests {
+				lagoonType = fmt.Sprintf("%s-dbaas", strings.Split(lagoonType, "-dbaas")[0])
+				svcIsDBaaS = true
+			}
 			if servicetypes.IsSupportedDBType(lagoonType) && !svcHasDBaaSSeed {
 				// strip the dbaas off the supplied type for checking against providers, it gets added again later
 				lagoonType = strings.Split(lagoonType, "-dbaas")[0]
 
 				// calculate database request
 				// don't support fallback to `-single` with database requests
-				if !buildValues.SupportDatabaseRequests {
+				if buildValues.SupportDatabaseRequests {
+					dbaasLabelOverride := lagoon.CheckDockerComposeLagoonLabel(composeServiceValues.Labels, fmt.Sprintf("lagoon.%s-dbaas.environment", lagoonType))
+					if dbaasLabelOverride != "" {
+						dbaasEnvironment = dbaasLabelOverride
+					}
+					if buildValues.DBaaSEnvironmentTypeOverrides != nil {
+						for _, sType := range strings.Split(buildValues.DBaaSEnvironmentTypeOverrides.Value, ",") {
+							sTypeSplit := strings.Split(sType, ":")
+							if len(sTypeSplit) == 2 && sTypeSplit[0] == lagoonOverrideName {
+								dbaasEnvironment = sTypeSplit[1]
+							}
+						}
+					}
+					lagoonType = fmt.Sprintf("%s-dbaas", lagoonType)
+					svcIsDBaaS = true
+				} else {
 					err := buildValues.DBaaSClient.CheckHealth(buildValues.DBaaSOperatorEndpoint)
 					if err != nil {
 						// @TODO eventually this error should be handled and fail a build, with a flag to override https://github.com/uselagoon/build-deploy-tool/issues/56

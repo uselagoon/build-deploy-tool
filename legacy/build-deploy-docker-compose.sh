@@ -1346,6 +1346,29 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
       continue
     fi
     case "$SERVICE_TYPE" in
+      mariadb-dbaas) DBAAS_V1_CONSUMER_KIND="mariadbconsumer" ;;
+      postgres-dbaas) DBAAS_V1_CONSUMER_KIND="postgresqlconsumer" ;;
+      mongodb-dbaas) DBAAS_V1_CONSUMER_KIND="mongodbconsumer" ;;
+      *) DBAAS_V1_CONSUMER_KIND="" ;;
+    esac
+    # if a databaserequest exists for this service, wait for it to become ready
+    # then protect the old consumer's database from being dropped
+    DBREQ_CHECK=$(kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${SERVICE_NAME} -o name 2>&1) && DBREQ_EXISTS=true || DBREQ_EXISTS=false
+    if [ "${DBREQ_EXISTS}" == "false" ] && ! echo "${DBREQ_CHECK}" | grep -qE "NotFound|doesn't have a resource type|no matches for kind"; then
+      echo "Unable to check for databaserequest ${SERVICE_NAME}: ${DBREQ_CHECK}"
+      exit 1
+    fi
+    if [ "${DBREQ_EXISTS}" == "true" ]; then
+      echo "Waiting for databaserequest ${SERVICE_NAME} to become Ready"
+      if ! kubectl -n ${NAMESPACE} wait --for=condition=Ready --timeout=300s databaserequests.crd.lagoon.sh/${SERVICE_NAME}; then
+        echo "Timeout waiting for databaserequest ${SERVICE_NAME} to become Ready. Contact your support team to investigate."
+        exit 1
+      fi
+      if [ -n "${DBAAS_V1_CONSUMER_KIND}" ] && kubectl -n ${NAMESPACE} get ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} &> /dev/null; then
+        kubectl -n ${NAMESPACE} label ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} dbaas.amazee.io/no-drop-database=true --overwrite
+      fi
+    fi
+    case "$SERVICE_TYPE" in
 
       mariadb-dbaas)
           # remove the image from images to pull

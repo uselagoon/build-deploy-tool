@@ -171,13 +171,6 @@ func NewGenerator(
 		buildValues.Backup.K8upVersion = "v2"
 	}
 
-	buildValues.SupportDatabaseRequests = false
-	dbaasV2 := CheckFeatureFlag("DBAAS_V2", buildValues.EnvironmentVariables, false)
-	if dbaasV2 == "enabled" {
-		// if k8upv2 (k8up.io/v1) version is specified by remote, set that here
-		buildValues.SupportDatabaseRequests = true
-	}
-
 	// read the .lagoon.yml file and the LAGOON_YAML_OVERRIDE if set
 	if err := LoadAndUnmarshalLagoonYml(generator.LagoonYAML, generator.LagoonYAMLOverride, "LAGOON_YAML_OVERRIDE", lYAML, projectName, generator.Debug); err != nil {
 		return nil, err
@@ -285,6 +278,11 @@ func NewGenerator(
 	// get the project and environment variables
 	// set the environment variables to all the known merged variables so far
 	buildValues.EnvironmentVariables = GetLagoonEnvVars()
+
+	buildValues.SupportDatabaseRequests = false
+	if CheckFeatureFlag("DBAAS_V2", buildValues.EnvironmentVariables, generator.Debug) == "enabled" {
+		buildValues.SupportDatabaseRequests = true
+	}
 
 	// if the core version is provided from the API, set the buildvalues LagoonVersion to this instead
 	lagoonCoreVersion, _ := lagoon.GetLagoonVariable("LAGOON_SYSTEM_CORE_VERSION", []string{"internal_system"}, buildValues.EnvironmentVariables)

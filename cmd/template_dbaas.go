@@ -33,6 +33,10 @@ func DBaaSTemplateGeneration(g generator.GeneratorInput,
 	}
 	savedTemplates := g.SavedTemplatesPath
 
+	if lagoonBuild.BuildValues.SupportDatabaseRequests {
+		return runMigrateDBaaS(g)
+	}
+
 	dbaas, err := servicestemplates.GenerateDBaaSTemplate(*lagoonBuild.BuildValues)
 	if err != nil {
 		return fmt.Errorf("couldn't generate template: %v", err)

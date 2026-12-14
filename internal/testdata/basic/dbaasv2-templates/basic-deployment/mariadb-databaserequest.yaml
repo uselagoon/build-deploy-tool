@@ -19,9 +19,9 @@ metadata:
   name: mariadb
 spec:
   name: mariadb
-  scope: production
   seed:
     name: mariadb-seed
     namespace: example-project-main
+  selector: production
   type: mysql
 status: {}

@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/spf13/cobra"
 	"github.com/uselagoon/build-deploy-tool/internal/collector"
 	generator "github.com/uselagoon/build-deploy-tool/internal/generator"
 	"github.com/uselagoon/build-deploy-tool/internal/helpers"
@@ -15,36 +14,21 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-var migrateDBaaS = &cobra.Command{
-	Use:     "dbaas",
-	Aliases: []string{"db"},
-	Short:   "Migrate DBaaS Consumer to DatabaseRequest",
-	RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := k8s.NewClient()
-		if err != nil {
-			return err
-		}
-		// create a collector
-		col := collector.NewCollector(client)
-		namespace := helpers.GetEnv("NAMESPACE", "", false)
-		namespace, err = helpers.GetNamespace(namespace, "/var/run/secrets/kubernetes.io/serviceaccount/namespace")
-		if err != nil {
-			return err
-		}
-		if namespace == "" {
-			return fmt.Errorf("unable to detect namespace")
-		}
-
-		generator, err := GenerateInput(*rootCmd, false)
-		if err != nil {
-			return err
-		}
-		return MigrateDBaaS(col, generator, namespace)
-	},
-}
-
-func init() {
-	templateCmd.AddCommand(migrateDBaaS)
+func runMigrateDBaaS(g generator.GeneratorInput) error {
+	client, err := k8s.NewClient()
+	if err != nil {
+		return err
+	}
+	col := collector.NewCollector(client)
+	namespace := helpers.GetEnv("NAMESPACE", "", false)
+	namespace, err = helpers.GetNamespace(namespace, "/var/run/secrets/kubernetes.io/serviceaccount/namespace")
+	if err != nil {
+		return err
+	}
+	if namespace == "" {
+		return fmt.Errorf("unable to detect namespace")
+	}
+	return MigrateDBaaS(col, g, namespace)
 }
 
 func MigrateDBaaS(c *collector.Collector, g generator.GeneratorInput, namespace string) error {
