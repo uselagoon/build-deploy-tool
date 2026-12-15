@@ -1,0 +1,17 @@
+version: '2'
+services:
+  basic:
+    build:
+      context: internal/testdata/basic/docker
+      dockerfile: basic.dockerfile
+    labels:
+      lagoon.type: basic
+      lagoon.service.usecomposeports: true
+    ports:
+      - '1234'
+  mariadb:
+    image: uselagoon/mysql-8.0
+    ports:
+      - "3306"
+    labels:
+      lagoon.type: mariadb-dbaas

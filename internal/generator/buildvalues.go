@@ -6,6 +6,10 @@ import (
 	"github.com/uselagoon/build-deploy-tool/internal/dbaasclient"
 	"github.com/uselagoon/build-deploy-tool/internal/lagoon"
 	corev1 "k8s.io/api/core/v1"
+
+	mariadbv1 "github.com/amazeeio/dbaas-operator/apis/mariadb/v1"
+	mongodbv1 "github.com/amazeeio/dbaas-operator/apis/mongodb/v1"
+	postgresv1 "github.com/amazeeio/dbaas-operator/apis/postgres/v1"
 )
 
 const (
@@ -99,6 +103,14 @@ type BuildValues struct {
 	TraefikMiddlewares            map[string]traefik.MiddlewareSpec `json:"traefikMiddlewares" description:"which traefik middlewares need to be created"`
 	TraefikXLagoonDisabled        map[string]bool                   `json:"traefikXLagoonDisabled" description:"temporary method for disabling x-lagoon header when using traefik"`
 	UseBuildAsImageTag            bool                              `json:"useBuildAsImageTag"`
+	SupportDatabaseRequests       bool                              `json:"supportDatabaseRequests" description:"flag to enable support for databaserequests instead of consumers"`
+	DBaaSConsumers                DBaaSConsumers                    `json:"dbaasConsumers" description:"all existing consumers in a namespace"`
+}
+
+type DBaaSConsumers struct {
+	MariaDB    []mariadbv1.MariaDBConsumer
+	MongoDB    []mongodbv1.MongoDBConsumer
+	PostgreSQL []postgresv1.PostgreSQLConsumer
 }
 
 type Resources struct {
@@ -214,6 +226,7 @@ type ServiceValues struct {
 	ImageBuild                             *ImageBuild             `json:"docker,omitempty"`
 	BackupsEnabled                         bool                    `json:"backupsEnabled"`
 	IsDBaaS                                bool                    `json:"isDBaaS"`
+	HasDBaaSV2Seed                         bool                    `json:"hasDBaaSSeed" description:"this can be set if a seed secret for the v2 dbaas controller has been provided"`
 	IsSingle                               bool                    `json:"isSingle"`
 	AdditionalVolumes                      []ServiceVolume         `json:"additionalVolumes,omitempty"`
 	CreateDefaultVolume                    bool                    `json:"createDefaultVolume"`

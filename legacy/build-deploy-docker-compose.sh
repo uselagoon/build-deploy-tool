@@ -533,6 +533,7 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
   # this array stores the hashes of the built images
   declare -A IMAGE_HASHES
   # this array stores the dbaas consumer specs
+  declare -a MIGRATED_DBAAS_SERVICES=()
   declare -A MARIADB_DBAAS_CONSUMER_SPECS
   declare -A POSTGRES_DBAAS_CONSUMER_SPECS
   declare -A MONGODB_DBAAS_CONSUMER_SPECS
@@ -1114,8 +1115,22 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
 
   # apply dbaas
   if [ -n "$(ls -A $LAGOON_DBAAS_YAML_FOLDER/ 2>/dev/null)" ]; then
-    find $LAGOON_DBAAS_YAML_FOLDER -type f -exec cat {} \;
-    kubectl apply -n ${NAMESPACE} -f $LAGOON_DBAAS_YAML_FOLDER/
+    find $LAGOON_DBAAS_YAML_FOLDER -type f ! -name "*-seed-secret.yaml" -exec cat {} \;
+    # the seed secrets must exist before the databaserequests that reference them, otherwise the dbaas-controller
+    # creates a new empty database instead of adopting the existing one
+    for DBAAS_SEED_FILE in $LAGOON_DBAAS_YAML_FOLDER/*-seed-secret.yaml; do
+      [ -e "$DBAAS_SEED_FILE" ] || continue
+      kubectl apply -n ${NAMESPACE} -f "$DBAAS_SEED_FILE"
+      DBAAS_SEED_NAME=$(yq -r '.metadata.name' "$DBAAS_SEED_FILE")
+      if ! kubectl -n ${NAMESPACE} get secret "${DBAAS_SEED_NAME}" &> /dev/null; then
+        echo "Seed secret ${DBAAS_SEED_NAME} is not available, refusing to create the databaserequest"
+        exit 1
+      fi
+    done
+    for DBAAS_FILE in $LAGOON_DBAAS_YAML_FOLDER/*; do
+      [[ "$DBAAS_FILE" == *-seed-secret.yaml ]] && continue
+      kubectl apply -n ${NAMESPACE} -f "$DBAAS_FILE"
+    done
   fi
 
   currentStepEnd="$(date +"%Y-%m-%d %H:%M:%S")"
@@ -1346,6 +1361,34 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
       continue
     fi
     case "$SERVICE_TYPE" in
+      mariadb-dbaas) DBAAS_V1_CONSUMER_KIND="mariadbconsumer" ;;
+      postgres-dbaas) DBAAS_V1_CONSUMER_KIND="postgresqlconsumer" ;;
+      mongodb-dbaas) DBAAS_V1_CONSUMER_KIND="mongodbconsumer" ;;
+      *) DBAAS_V1_CONSUMER_KIND="" ;;
+    esac
+    # if a databaserequest exists for this service, wait for it to become ready
+    # then protect the old consumer's database from being dropped
+    DBREQ_CHECK=$(kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${SERVICE_NAME} -o name 2>&1) && DBREQ_EXISTS=true || DBREQ_EXISTS=false
+    if [ "${DBREQ_EXISTS}" == "false" ] && ! echo "${DBREQ_CHECK}" | grep -qE "NotFound|doesn't have a resource type|no matches for kind"; then
+      echo "Unable to check for databaserequest ${SERVICE_NAME}: ${DBREQ_CHECK}"
+      exit 1
+    fi
+    if [ "${DBREQ_EXISTS}" == "true" ]; then
+      echo "Waiting for databaserequest ${SERVICE_NAME} to become Ready"
+      if ! kubectl -n ${NAMESPACE} wait --for=condition=Ready --timeout=300s databaserequests.crd.lagoon.sh/${SERVICE_NAME}; then
+        echo "Timeout waiting for databaserequest ${SERVICE_NAME} to become Ready. Contact your support team to investigate."
+        exit 1
+      fi
+      if [ -n "${DBAAS_V1_CONSUMER_KIND}" ] && kubectl -n ${NAMESPACE} get ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} &> /dev/null; then
+        kubectl -n ${NAMESPACE} label ${DBAAS_V1_CONSUMER_KIND}/${SERVICE_NAME} dbaas.amazee.io/no-drop-database=true --overwrite
+      fi
+      # credentials come from the secret created by the dbaas-controller, there is no consumer to collect
+      # and any consumer variables must not be added to lagoon-env
+      MIGRATED_DBAAS_SERVICES+=("${SERVICE_NAME}")
+      unset IMAGES_PULL[$SERVICE_NAME]
+      continue
+    fi
+    case "$SERVICE_TYPE" in
 
       mariadb-dbaas)
           # remove the image from images to pull
@@ -1382,18 +1425,33 @@ else
   MARIADB_CONSUMER_COUNT=0
   MARIADB_DBAAS_CONSUMERS=$(echo "$ENVIRONMENT_DATA" | jq -r '.mariadbconsumers.items[]? | @base64')
   for MARIADB_DBAAS_CONSUMER in ${MARIADB_DBAAS_CONSUMERS}; do
+    CONSUMER_NAME=$(echo ${MARIADB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | .metadata.name')
+    if kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${CONSUMER_NAME} &> /dev/null; then
+      MIGRATED_DBAAS_SERVICES+=("${CONSUMER_NAME}")
+      continue
+    fi
     ((++MARIADB_CONSUMER_COUNT))
     MARIADB_DBAAS_CONSUMER_SPECS["${MARIADB_CONSUMER_COUNT}"]=$(echo ${MARIADB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | . | @base64')
   done
   MONGODB_CONSUMER_COUNT=0
   MONGODB_DBAAS_CONSUMERS=$(echo "$ENVIRONMENT_DATA" | jq -r '.mongodbconsumers.items[]? | @base64')
   for MONGODB_DBAAS_CONSUMER in ${MONGODB_DBAAS_CONSUMERS}; do
+    CONSUMER_NAME=$(echo ${MONGODB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | .metadata.name')
+    if kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${CONSUMER_NAME} &> /dev/null; then
+      MIGRATED_DBAAS_SERVICES+=("${CONSUMER_NAME}")
+      continue
+    fi
     ((++MONGODB_CONSUMER_COUNT))
     MONGODB_DBAAS_CONSUMER_SPECS["${MONGODB_CONSUMER_COUNT}"]=$(echo ${MONGODB_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | . | @base64')
   done
   POSTGRES_CONSUMER_COUNT=0
   POSTGRES_DBAAS_CONSUMERS=$(echo "$ENVIRONMENT_DATA" | jq -r '.postgresqlconsumers.items[]? | @base64')
   for POSTGRES_DBAAS_CONSUMER in ${POSTGRES_DBAAS_CONSUMERS}; do
+    CONSUMER_NAME=$(echo ${POSTGRES_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | .metadata.name')
+    if kubectl -n ${NAMESPACE} get databaserequests.crd.lagoon.sh/${CONSUMER_NAME} &> /dev/null; then
+      MIGRATED_DBAAS_SERVICES+=("${CONSUMER_NAME}")
+      continue
+    fi
     ((++POSTGRES_CONSUMER_COUNT))
     POSTGRES_DBAAS_CONSUMER_SPECS["${POSTGRES_CONSUMER_COUNT}"]=$(echo ${POSTGRES_DBAAS_CONSUMER} | jq -Rr '@base64d | fromjson | . | @base64')
   done
@@ -1566,6 +1624,18 @@ if [[ ! -z "${CURRENT_LAGOONPLATFORMENV_VARS}" ]] && [[ ! -z "${CURRENT_LAGOONEN
   fi
 fi
 
+# any variables for a consumer that has been replaced by a databaserequest must not remain in the lagoon-env or lagoon-platform-env secrets
+# they are provided by the secret the dbaas-controller creates
+for MIGRATED_SERVICE in "${MIGRATED_DBAAS_SERVICES[@]}"; do
+  MIGRATED_PREFIX=$(echo "$MIGRATED_SERVICE" | tr '[:lower:]' '[:upper:]' | tr '-' '_')
+  for MIGRATED_SECRET in lagoon-env lagoon-platform-env; do
+    MIGRATED_REMOVE_OPS=$(kubectl -n ${NAMESPACE} get secret ${MIGRATED_SECRET} -o json 2> /dev/null | jq -c --arg prefix "${MIGRATED_PREFIX}" '[(.data // {}) | keys[] | select(. as $k | ["_HOST","_USERNAME","_PASSWORD","_DATABASE","_PORT","_READREPLICA_HOSTS","_AUTHSOURCE","_AUTHMECHANISM","_AUTHTLS"] | any($prefix + . == $k)) | {"op":"remove","path":("/data/" + .)}]')
+    if [ -n "${MIGRATED_REMOVE_OPS}" ] && [ "${MIGRATED_REMOVE_OPS}" != "[]" ]; then
+      kubectl patch -n ${NAMESPACE} secret ${MIGRATED_SECRET} --type=json -p "${MIGRATED_REMOVE_OPS}"
+    fi
+  done
+done
+
 # display a warning if there are variables present in the `lagoon-platform-env` secret that don't exist in the api
 # and instruct the user to either add the variable to the API, or contact support if they are unsure what the variable is
 # insert warning message generator here?
@@ -1581,7 +1651,13 @@ finalizeBuildStep "${buildStartTime}" "${previousStepEnd}" "${currentStepEnd}" "
 # which will force the deployments to restart as required
 LAGOONENV_SHA=$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secret lagoon-env -o yaml | yq -M '.data' | sha256sum | awk '{print $1}')
 LAGOONPLATFORMENV_SHA=$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secret lagoon-platform-env -o yaml | yq -M '.data' | sha256sum | awk '{print $1}')
-CONFIG_MAP_SHA=$(echo $LAGOONENV_SHA$LAGOONPLATFORMENV_SHA | sha256sum | awk '{print $1}')
+# include the data of any dbaas-controller secrets, sorted by name so the result is stable
+# nothing is added when there are none, so the sha is unchanged for environments not using them
+DBAAS_SECRETS_SHA=$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secrets -l dbaas.lagoon.sh/secret=true -o json | jq -S -c '[.items | sort_by(.metadata.name)[] | {name: .metadata.name, data: .data}] | if length > 0 then . else empty end' | sha256sum | awk '{print $1}')
+if [ "$(kubectl --insecure-skip-tls-verify -n ${NAMESPACE} get secrets -l dbaas.lagoon.sh/secret=true -o name | wc -l)" -eq 0 ]; then
+  DBAAS_SECRETS_SHA=""
+fi
+CONFIG_MAP_SHA=$(echo $LAGOONENV_SHA$LAGOONPLATFORMENV_SHA$DBAAS_SECRETS_SHA | sha256sum | awk '{print $1}')
 export CONFIG_MAP_SHA
 
 if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
@@ -1678,8 +1754,7 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
   # handle dynamic secret collection here, @TODO this will go into the state collector eventually
   export DYNAMIC_SECRETS=$(kubectl -n ${NAMESPACE} get secrets -l lagoon.sh/dynamic-secret -o json | jq -r '[.items[] | .metadata.name] | join(",")')
 
-  # label subject to change
-  export DYNAMIC_DBAAS_SECRETS=$(kubectl -n ${NAMESPACE} get secrets -l secret.lagoon.sh/dbaas=true -o json | jq -r '[.items[] | .metadata.name] | join(",")')
+  export DYNAMIC_DBAAS_SECRETS=$(kubectl -n ${NAMESPACE} get secrets -l dbaas.lagoon.sh/secret=true -o json | jq -r '[.items[] | .metadata.name] | join(",")')
 
   # delete any custom private registry secrets, they will get re-created by the lagoon-services templates
   EXISTING_REGISTRY_SECRETS=$(kubectl -n ${NAMESPACE} get secrets --no-headers | cut -d " " -f 1 | xargs)

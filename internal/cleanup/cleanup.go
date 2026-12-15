@@ -5,6 +5,9 @@ import (
 	"fmt"
 	"time"
 
+	mariadbv1 "github.com/amazeeio/dbaas-operator/apis/mariadb/v1"
+	mongodbv1 "github.com/amazeeio/dbaas-operator/apis/mongodb/v1"
+	postgresv1 "github.com/amazeeio/dbaas-operator/apis/postgres/v1"
 	"github.com/uselagoon/build-deploy-tool/internal/collector"
 	"github.com/uselagoon/build-deploy-tool/internal/generator"
 	"github.com/uselagoon/build-deploy-tool/internal/identify"
@@ -31,6 +34,9 @@ func RunCleanup(c *collector.Collector, gen generator.GeneratorInput, performDel
 
 		}
 	}
+	// always remove old consumers that have been migrated to a databaserequest, the no-drop-database label
+	// is only added once the databaserequest is ready, and prevents the operator dropping the database
+	removeMigratedConsumers(context.Background(), c.Client, state, mariadbDelete, mongodbDelete, postgresqlDelete)
 	// now deal with services
 	if len(mariadbDelete) > 0 || len(mongodbDelete) > 0 || len(postgresqlDelete) > 0 || len(depDelete) > 0 || len(volDelete) > 0 || len(servDelete) > 0 {
 		fmt.Println(`>> Lagoon detected services or volumes that have been removed from the docker-compose file`)
@@ -194,4 +200,48 @@ func pollDeleted(ctx context.Context, c client.Client, objKey client.ObjectKey, 
 		return err
 	}
 	return nil
+}
+
+const noDropDatabaseLabel = "dbaas.amazee.io/no-drop-database"
+
+func removeMigratedConsumers(
+	ctx context.Context,
+	c client.Client,
+	state *collector.LagoonEnvState,
+	mariadbDelete []mariadbv1.MariaDBConsumer,
+	mongodbDelete []mongodbv1.MongoDBConsumer,
+	postgresqlDelete []postgresv1.PostgreSQLConsumer,
+) {
+	handled := map[string]bool{}
+	for _, i := range mariadbDelete {
+		handled["mariadb/"+i.Name] = true
+	}
+	for _, i := range mongodbDelete {
+		handled["mongodb/"+i.Name] = true
+	}
+	for _, i := range postgresqlDelete {
+		handled["postgres/"+i.Name] = true
+	}
+	remove := func(kind string, obj client.Object) {
+		if obj.GetLabels()[noDropDatabaseLabel] != "true" || handled[kind+"/"+obj.GetName()] {
+			return
+		}
+		fmt.Printf(">> Removing migrated %s consumer %s\n", kind, obj.GetName())
+		if err := c.Delete(ctx, obj); err != nil && !k8serrors.IsNotFound(err) {
+			fmt.Printf("!! Error removing %s consumer %s\n", kind, obj.GetName())
+			return
+		}
+		if err := pollDeleted(ctx, c, client.ObjectKeyFromObject(obj), obj); err != nil {
+			fmt.Printf("!! Error removing %s consumer %s\n", kind, obj.GetName())
+		}
+	}
+	for i := range state.MariaDBConsumers.Items {
+		remove("mariadb", &state.MariaDBConsumers.Items[i])
+	}
+	for i := range state.MongoDBConsumers.Items {
+		remove("mongodb", &state.MongoDBConsumers.Items[i])
+	}
+	for i := range state.PostgreSQLConsumers.Items {
+		remove("postgres", &state.PostgreSQLConsumers.Items[i])
+	}
 }
