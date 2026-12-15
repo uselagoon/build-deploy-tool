@@ -1116,7 +1116,21 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
   # apply dbaas
   if [ -n "$(ls -A $LAGOON_DBAAS_YAML_FOLDER/ 2>/dev/null)" ]; then
     find $LAGOON_DBAAS_YAML_FOLDER -type f ! -name "*-seed-secret.yaml" -exec cat {} \;
-    kubectl apply -n ${NAMESPACE} -f $LAGOON_DBAAS_YAML_FOLDER/
+    # the seed secrets must exist before the databaserequests that reference them, otherwise the dbaas-controller
+    # creates a new empty database instead of adopting the existing one
+    for DBAAS_SEED_FILE in $LAGOON_DBAAS_YAML_FOLDER/*-seed-secret.yaml; do
+      [ -e "$DBAAS_SEED_FILE" ] || continue
+      kubectl apply -n ${NAMESPACE} -f "$DBAAS_SEED_FILE"
+      DBAAS_SEED_NAME=$(yq -r '.metadata.name' "$DBAAS_SEED_FILE")
+      if ! kubectl -n ${NAMESPACE} get secret "${DBAAS_SEED_NAME}" &> /dev/null; then
+        echo "Seed secret ${DBAAS_SEED_NAME} is not available, refusing to create the databaserequest"
+        exit 1
+      fi
+    done
+    for DBAAS_FILE in $LAGOON_DBAAS_YAML_FOLDER/*; do
+      [[ "$DBAAS_FILE" == *-seed-secret.yaml ]] && continue
+      kubectl apply -n ${NAMESPACE} -f "$DBAAS_FILE"
+    done
   fi
 
   currentStepEnd="$(date +"%Y-%m-%d %H:%M:%S")"
