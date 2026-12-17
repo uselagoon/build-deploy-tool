@@ -1726,6 +1726,15 @@ if [ "${LAGOON_VARIABLES_ONLY}" != "true" ]; then
     fi
   fi
 
+  # remove any maintenance mode resources after applying deployments
+  MAINTENANCE_MODE_DEPLOYMENTS=$(kubectl -n ${NAMESPACE} get deployments -l task.lagoon.sh/maintenance-mode=true --no-headers 2>/dev/null | cut -d " " -f 1 | xargs)
+  for MAINTENANCE_MODE_DEPLOYMENT in $MAINTENANCE_MODE_DEPLOYMENTS; do
+    # these resources are created all with the same name, so can be deleted with ignored errors
+    kubectl -n ${NAMESPACE} delete deployment ${MAINTENANCE_MODE_DEPLOYMENT} 2>/dev/null
+    kubectl -n ${NAMESPACE} delete configmap ${MAINTENANCE_MODE_DEPLOYMENT} 2>/dev/null
+    kubectl -n ${NAMESPACE} delete service ${MAINTENANCE_MODE_DEPLOYMENT} 2>/dev/null
+  done
+
   ##############################################
   ### WAIT FOR POST-ROLLOUT TO BE FINISHED
   ##############################################
